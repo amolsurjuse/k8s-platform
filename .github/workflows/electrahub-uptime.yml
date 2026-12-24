@@ -1,0 +1,48 @@
+name: ElectraHub public uptime
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/electrahub-uptime.yml']
+
+permissions: {}
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public portals and API from outside production
+        shell: python
+        run: |
+          import concurrent.futures, json, time, urllib.request
+
+          checks = {
+              "https://electrahub.net/": lambda b: "electra" in b.lower(),
+              "https://admin-portal.electrahub.net/login": lambda b: "Electra Hub Admin Portal" in b,
+              "https://driver-portal.electrahub.net/login": lambda b: "Electra Hub" in b,
+              "https://api.electrahub.net/actuator/health": lambda b: json.loads(b)["status"] == "UP",
+              "https://api.electrahub.net/auth/api/countries": lambda b: bool(json.loads(b)[0]["code"]),
+          }
+
+          def probe(url):
+              for attempt in range(3):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "ElectraHub-Uptime/1.0", "Cache-Control": "no-cache"})
+                      with urllib.request.urlopen(req, timeout=10) as r:
+                          if r.status == 200 and r.url == url and checks[url](r.read(524288).decode()):
+                              print("OK", url)
+                              return True
+                          reason = "unexpected response"
+                  except Exception as exc:
+                      reason = type(exc).__name__ + " " + str(getattr(exc, "code", ""))
+                  if attempt < 2:
+                      time.sleep(10)
+              print(f"::error::{url} failed three checks ({reason})")
+              return False
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              results = list(pool.map(probe, checks))
+          if not all(results):
+              raise SystemExit(1)
