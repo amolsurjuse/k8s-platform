@@ -5,13 +5,14 @@ metadata:
   namespace: cloudflare
 spec:
   replicas: 3
+  minReadySeconds: 15
   selector:
     matchLabels:
       app: cloudflared
   strategy:
     rollingUpdate:
       maxSurge: 1
-      maxUnavailable: 1
+      maxUnavailable: 0
     type: RollingUpdate
   template:
     metadata:
@@ -20,13 +21,32 @@ spec:
     spec:
       containers:
         - name: cloudflared
-          image: cloudflare/cloudflared:latest
-          imagePullPolicy: Always
+          # Reuse the deployed image even if the registry is unreachable.
+          image: docker.io/cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+          imagePullPolicy: IfNotPresent
           args:
             - tunnel
             - --config
             - /etc/cloudflared/config/config.yml
+            - --metrics
+            - 0.0.0.0:20241
             - run
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 20241
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          # Allow native reconnect attempts before recycling a stuck connector.
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: 20241
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 12
           resources:
             requests:
               cpu: 50m
